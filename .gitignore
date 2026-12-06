@@ -1,0 +1,12 @@
+# Compiled binaries
+q1/mycat/mycat
+q1/01-mini-http-server/mini-http
+*.out
+*.exe
+
+# Editor / OS
+.vscode/
+.DS_Store
+
+# Secrets
+.env
