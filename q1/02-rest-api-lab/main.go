@@ -106,11 +106,12 @@ func main() {
 
 	mux.HandleFunc("GET /items", func(w http.ResponseWriter, r *http.Request) {
 		items := []Item{}
+		q := r.URL.Query()
 
-		category := r.URL.Query().Get("category")
+		category := q.Get("category")
 
 		var cursorInt int64
-		if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		if cursor := q.Get("cursor"); cursor != "" {
 			var err error
 			cursorInt, err = strconv.ParseInt(cursor, 10, 64)
 			if err != nil || cursorInt <= 0 {
@@ -120,7 +121,7 @@ func main() {
 		}
 
 		limitInt := 20
-		if limit := r.URL.Query().Get("limit"); limit != "" {
+		if limit := q.Get("limit"); limit != "" {
 
 			var err error
 			limitInt, err = strconv.Atoi(limit)
