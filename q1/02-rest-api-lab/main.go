@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -102,6 +104,104 @@ func main() {
 
 	})
 
+	mux.HandleFunc("GET /items", func(w http.ResponseWriter, r *http.Request) {
+		items := []Item{}
+
+		category := r.URL.Query().Get("category")
+
+		var cursorInt int64
+		if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+			var err error
+			cursorInt, err = strconv.ParseInt(cursor, 10, 64)
+			if err != nil || cursorInt <= 0 {
+				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+		}
+
+		limitInt := 20
+		if limit := r.URL.Query().Get("limit"); limit != "" {
+
+			var err error
+			limitInt, err = strconv.Atoi(limit)
+
+			if err != nil || limitInt <= 0 || limitInt > 100 {
+				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+
+		}
+
+		query := "SELECT id, name, price, category, created_at, updated_at FROM items"
+
+		conditions := []string{}
+		args := []any{}
+
+		if category != "" {
+			args = append(args, category)
+			conditions = append(conditions, fmt.Sprintf("category = $%d", len(args)))
+		}
+		if cursorInt > 0 {
+			args = append(args, cursorInt)
+			conditions = append(conditions, fmt.Sprintf("id < $%d", len(args)))
+		}
+
+		if len(conditions) > 0 {
+			query += " WHERE " + strings.Join(conditions, " AND ")
+		}
+
+		args = append(args, limitInt+1)
+		query += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args))
+
+		rows, err := db.QueryContext(
+			r.Context(),
+			query,
+			args...,
+		)
+
+		if err != nil {
+			http.Error(w, `{"status":"ng"}`, http.StatusInternalServerError)
+			return
+		}
+
+		defer rows.Close()
+
+		for rows.Next() {
+			var item Item
+			if err := rows.Scan(&item.ID, &item.Name, &item.Price, &item.Category, &item.CreatedAt, &item.UpdatedAt); err != nil {
+				http.Error(w, `{"status":"ng"}`, http.StatusInternalServerError)
+				return
+			}
+			items = append(items, item)
+		}
+
+		if err := rows.Err(); err != nil {
+			http.Error(w, `{"status":"ng"}`, http.StatusInternalServerError)
+			return
+		}
+
+		var nextCursor *int64
+		hasMore := false
+		if len(items) > limitInt {
+			hasMore = true
+			items = items[:limitInt]
+			lastID := items[len(items)-1].ID
+			nextCursor = &lastID
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+
+		json.NewEncoder(w).Encode(
+			ListItemsResponse{
+				Items:      items,
+				NextCursor: nextCursor,
+				HasMore:    hasMore,
+			},
+		)
+
+	})
+
 	log.Fatal(http.ListenAndServe(":8080", mux))
 }
 
@@ -112,4 +212,10 @@ type Item struct {
 	Category  string    `json:"category"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ListItemsResponse struct {
+	Items      []Item `json:"items"`
+	NextCursor *int64 `json:"next_cursor,omitempty"`
+	HasMore    bool   `json:"has_more"`
 }
