@@ -3,8 +3,10 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -64,6 +66,39 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(req)
+
+	})
+
+	mux.HandleFunc("GET /items/{id}", func(w http.ResponseWriter, r *http.Request) {
+		idStr := r.PathValue("id")
+		id, err := strconv.ParseInt(idStr, 10, 64)
+
+		if err != nil || id <= 0 {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+
+		var item Item
+		if err := db.QueryRowContext(
+			r.Context(),
+			"SELECT id, name, price, category, created_at, updated_at FROM items WHERE id = $1",
+			id,
+		).Scan(
+			&item.ID, &item.Name, &item.Price, &item.Category, &item.CreatedAt, &item.UpdatedAt,
+		); err != nil {
+
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Error(w, "Not Found", http.StatusNotFound)
+				return
+			}
+
+			http.Error(w, `{"status":"ng"}`, http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(item)
 
 	})
 
