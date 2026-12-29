@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,9 @@ func main() {
 	}
 
 	db.SetMaxOpenConns(25)
+	db.SetMaxIdleConns(25)                 // デフォルトは2。MaxOpenより小さすぎると頻繁に切断→TIME_WAIT増
+	db.SetConnMaxLifetime(5 * time.Minute) // 古い接続を定期的に張り替え（DB/LB切断対策）
+	db.SetConnMaxIdleTime(1 * time.Minute) // 暇な接続を解放
 
 	defer db.Close()
 
@@ -36,7 +40,11 @@ func main() {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if err := db.PingContext(r.Context()); err != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := db.PingContext(ctx); err != nil {
+			log.Println("health err:", err)
 			http.Error(w, `{"status":"ng"}`, http.StatusServiceUnavailable)
 			return
 		}
@@ -202,6 +210,91 @@ func main() {
 		)
 
 	})
+
+	mux.HandleFunc(
+		"POST /items/{id}/purchase",
+		func(w http.ResponseWriter, r *http.Request) {
+			idStr := r.PathValue("id")
+			id, err := strconv.ParseInt(idStr, 10, 64)
+
+			if err != nil || id <= 0 {
+				http.Error(w, `invalid request`, http.StatusBadRequest)
+				return
+			}
+
+			tx, err := db.BeginTx(r.Context(), nil)
+
+			if err != nil {
+				http.Error(w, `internal server error`, http.StatusInternalServerError)
+				return
+			}
+
+			defer tx.Rollback()
+
+			getQuery := "SELECT stock FROM items WHERE id = $1 FOR UPDATE"
+
+			var stock int
+			err = tx.QueryRowContext(
+				r.Context(),
+				getQuery,
+				id,
+			).Scan(&stock)
+
+			if err != nil {
+
+				if errors.Is(err, sql.ErrNoRows) {
+					http.Error(w, `Not Found`, http.StatusNotFound)
+					return
+				}
+
+				http.Error(w, `internal server error`, http.StatusInternalServerError)
+				return
+			}
+
+			if stock <= 0 {
+				http.Error(w, `out of stock`, http.StatusConflict)
+				return
+			}
+
+			boughtItemCount := 1
+			afterBoughtStock := stock - boughtItemCount
+
+			if afterBoughtStock < 0 {
+				http.Error(w, `out of stock`, http.StatusBadRequest)
+				return
+			}
+
+			updateItemsQuery := "UPDATE items SET stock = $1 WHERE id = $2"
+			if _, err := tx.ExecContext(r.Context(), updateItemsQuery, afterBoughtStock, id); err != nil {
+				http.Error(w, `internal server error`, http.StatusInternalServerError)
+				return
+			}
+
+			insertOrdersQuery := "INSERT INTO orders (item_id) VALUES ($1) RETURNING id, created_at"
+
+			var orderID int64
+			var createdAt time.Time
+			if err := tx.QueryRowContext(r.Context(), insertOrdersQuery, id).Scan(&orderID, &createdAt); err != nil {
+				http.Error(w, `internal server error`, http.StatusInternalServerError)
+				return
+			}
+
+			if err := tx.Commit(); err != nil {
+				http.Error(w, `internal server error`, http.StatusInternalServerError)
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(map[string]any{
+				"status":          "purchased",
+				"remaining_stock": afterBoughtStock,
+				"order_id":        orderID,
+				"created_at":      createdAt,
+			})
+
+		},
+	)
 
 	log.Fatal(http.ListenAndServe(":8080", mux))
 }
