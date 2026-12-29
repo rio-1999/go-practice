@@ -16,7 +16,6 @@ type ListItemsResponse struct {
 	HasMore    bool   `json:"has_more"`
 }
 
-// ItemHandler は具体型(*PostgresItemRepository)ではなく interface(ItemRepository) を持つ（DIの心臓部）
 type ItemHandler struct {
 	repo ItemRepository
 }
@@ -131,15 +130,6 @@ func (h *ItemHandler) ListItems(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// TODO: PurchaseItem を実装してみてください！
-// 1. r.PathValue("id") を int64 にパース（不正なら 400 Bad Request）
-// 2. h.repo.Purchase(r.Context(), id) を呼ぶ
-// 3. エラー分岐：
-//   - errors.Is(err, ErrNotFound)   -> 404 Not Found
-//   - errors.Is(err, ErrOutOfStock) -> 409 Conflict
-//   - それ以外                      -> 500 Internal Server Error
-//
-// 4. 成功時：200 OK で {"status":"purchased", "remaining_stock": res.RemainingStock, "order_id": res.OrderID, "created_at": res.CreatedAt} を JSON で返す
 func (h *ItemHandler) PurchaseItem(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -175,4 +165,67 @@ func (h *ItemHandler) PurchaseItem(w http.ResponseWriter, r *http.Request) {
 		"order_id":        res.OrderID,
 		"created_at":      res.CreatedAt,
 	})
+}
+
+func (h *ItemHandler) UpdateItem(w http.ResponseWriter, r *http.Request) {
+
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+
+	var item Item
+	if err := json.NewDecoder(r.Body).Decode(&item); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+
+	if item.Name == "" || item.Price < 0 || item.Category == "" {
+		http.Error(w, "invalid data", http.StatusBadRequest)
+		return
+	}
+
+	item.ID = id
+
+	if err := h.repo.Update(r.Context(), &item); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			http.Error(w, "Not Found", http.StatusNotFound)
+			return
+		}
+
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(item)
+
+}
+
+func (h *ItemHandler) DeleteItem(w http.ResponseWriter, r *http.Request) {
+
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+
+	if err := h.repo.Delete(r.Context(), id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			http.Error(w, "Not Found", http.StatusNotFound)
+			return
+		}
+
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNoContent)
 }

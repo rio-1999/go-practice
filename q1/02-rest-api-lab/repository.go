@@ -35,6 +35,8 @@ type ItemRepository interface {
 	FindByID(ctx context.Context, id int64) (Item, error)
 	List(ctx context.Context, category string, cursor int64, limit int) ([]Item, error)
 	Purchase(ctx context.Context, id int64) (PurchaseResult, error)
+	Update(ctx context.Context, item *Item) error
+	Delete(ctx context.Context, id int64) error
 }
 
 type PostgresItemRepository struct {
@@ -185,6 +187,58 @@ func (r *PostgresItemRepository) Purchase(ctx context.Context, id int64) (Purcha
 	}
 
 	return res, nil
+
+}
+
+func (r *PostgresItemRepository) Update(ctx context.Context, item *Item) error {
+
+	query := "UPDATE items SET name = $1, price = $2, category = $3, updated_at = NOW() WHERE id = $4 RETURNING created_at, updated_at"
+
+	if err := r.db.QueryRowContext(
+		ctx,
+		query,
+		item.Name,
+		item.Price,
+		item.Category,
+		item.ID,
+	).Scan(
+		&item.CreatedAt, &item.UpdatedAt,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+func (r *PostgresItemRepository) Delete(ctx context.Context, id int64) error {
+
+	query := "DELETE FROM items WHERE id = $1"
+
+	res, err := r.db.ExecContext(
+		ctx,
+		query,
+		id,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	rows, err := res.RowsAffected()
+
+	if err != nil {
+		return err
+	}
+
+	if rows == 0 {
+		return ErrNotFound
+	}
+
+	return nil
 
 }
 

@@ -38,6 +38,8 @@ func main() {
 	mux.HandleFunc("GET /items/{id}", handler.GetItem)
 	mux.HandleFunc("GET /items", handler.ListItems)
 	mux.HandleFunc("POST /items/{id}/purchase", handler.PurchaseItem)
+	mux.HandleFunc("PUT /items/{id}", handler.UpdateItem)
+	mux.HandleFunc("Delete /items/{id}", handler.DeleteItem)
 
 	log.Println("Listening on :8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
