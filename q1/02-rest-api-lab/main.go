@@ -28,7 +28,6 @@ func main() {
 	}
 	log.Println("Connected to PostgreSQL")
 
-	// DI（依存性注入）：Repository → Handler を組み立てる
 	repo := NewPostgresItemRepository(db)
 	handler := NewItemHandler(repo)
 
@@ -39,7 +38,7 @@ func main() {
 	mux.HandleFunc("GET /items", handler.ListItems)
 	mux.HandleFunc("POST /items/{id}/purchase", handler.PurchaseItem)
 	mux.HandleFunc("PUT /items/{id}", handler.UpdateItem)
-	mux.HandleFunc("Delete /items/{id}", handler.DeleteItem)
+	mux.HandleFunc("DELETE /items/{id}", handler.DeleteItem)
 
 	log.Println("Listening on :8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
